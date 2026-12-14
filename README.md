@@ -1,7 +1,7 @@
 # No Time For Sleep (made by MRNPC_120)
 
 Meteor Client addon that delivers kit shulkers. Target: Minecraft 26.3.
-Status: not yet compiled or tested in game.
+Status: compiles on GitHub Actions, not yet tested in game.
 
 ## Build
 Option A (your PC): install JDK 25, then run `gradlew.bat build` (Windows) or `./gradlew build`.
