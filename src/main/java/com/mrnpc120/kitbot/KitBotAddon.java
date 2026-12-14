@@ -6,14 +6,14 @@ import meteordevelopment.meteorclient.systems.modules.Category;
 import meteordevelopment.meteorclient.systems.modules.Modules;
 import org.slf4j.Logger;
 
-/** No Time For Sleep, made by MRNPC_120. */
+/** Kit Bot, made by MRNPC_120. */
 public class KitBotAddon extends MeteorAddon {
     public static final Logger LOG = LogUtils.getLogger();
-    public static final Category CATEGORY = new Category("No Time For Sleep");
+    public static final Category CATEGORY = new Category("Kit Bot");
 
     @Override
     public void onInitialize() {
-        LOG.info("No Time For Sleep by MRNPC_120 loaded");
+        LOG.info("Kit Bot by MRNPC_120 loaded");
         Modules.get().add(new KitBotModule());
     }
 

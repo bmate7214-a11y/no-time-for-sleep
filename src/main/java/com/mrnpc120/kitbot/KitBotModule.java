@@ -23,7 +23,7 @@ import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** No Time For Sleep, made by MRNPC_120. */
+/** Kit Bot, made by MRNPC_120. */
 public class KitBotModule extends Module {
     private enum State { IDLE, OPEN, TRANSFER, TELEPORT, WAIT_TARGET, WAIT_DEATH, RESPAWN, HOME }
 
