@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "no-time-for-sleep",
+  "version": "${version}",
+  "name": "No Time For Sleep",
+  "description": "Kit delivery bot for Meteor Client. Made by MRNPC_120.",
+  "authors": ["MRNPC_120"],
+  "environment": "client",
+  "custom": { "meteor-client:color": "145,61,226" },
+  "entrypoints": {
+    "meteor": ["com.mrnpc120.kitbot.KitBotAddon"]
+  },
+  "depends": {
+    "java": ">=${jdk_version}",
+    "minecraft": "${minecraft_version}",
+    "meteor-client": "*"
+  }
+}

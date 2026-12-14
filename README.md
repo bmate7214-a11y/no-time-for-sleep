@@ -1,1 +1,30 @@
-# no-time-for-sleep
+# No Time For Sleep (made by MRNPC_120)
+
+Meteor Client addon that delivers kit shulkers. Target: Minecraft 26.3.
+Status: not yet compiled or tested in game.
+
+## Build
+Option A (your PC): install JDK 25, then run `gradlew.bat build` (Windows) or `./gradlew build`.
+Option B (GitHub): upload all files to a repository (keep the .github folder),
+open Actions, wait for "Build", download the "No-Time-For-Sleep" artifact.
+
+The jar is in build/libs. Put it in .minecraft/mods next to Fabric Loader and Meteor Client.
+
+## Set up the bot
+1. Name your kit shulkers in an anvil, e.g. "pvp kit", "build kit".
+2. Put them in chests or barrels the bot can reach without walking (about 4 blocks).
+   Keep free space in them.
+3. Set your bed or home there: /sethome stash
+4. Keep the bot's inventory empty. /kill drops EVERYTHING it carries.
+5. Open Meteor, category No Time For Sleep, module kit-bot. Add your kit names to "kits".
+6. Ask a friend to whisper the bot once and check "whisper-regex" matches the server's format.
+7. Enable the module.
+
+## Player commands (whisper the bot)
+- `/msg BotName !kits`             list kits
+- `/msg BotName !kit pvp`          one pvp kit
+- `/msg BotName !kit pvp 3`        three pvp kits
+- `/msg BotName !kit pvp 2 build 1` mixed order
+
+The player accepts the teleport. The bot drops the kits next to them and returns home.
+Check your server's rules before running a bot.
