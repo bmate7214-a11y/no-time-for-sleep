@@ -1,10 +1,10 @@
 # No Time For Sleep (made by MRNPC_120)
 
-Meteor Client addon that delivers kit shulkers. Target: Minecraft 26.3.
+Meteor Client addon that delivers kit shulkers. Target: Minecraft 1.21.11.
 Status: compiles on GitHub Actions, not yet tested in game.
 
 ## Build
-Option A (your PC): install JDK 25, then run `gradlew.bat build` (Windows) or `./gradlew build`.
+Option A (your PC): install JDK 21, then run `gradlew.bat build` (Windows) or `./gradlew build`.
 Option B (GitHub): upload all files to a repository (keep the .github folder),
 open Actions, wait for "Build", download the "No-Time-For-Sleep" artifact.
 

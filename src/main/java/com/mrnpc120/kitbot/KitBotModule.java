@@ -8,16 +8,16 @@ import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.Utils;
 import meteordevelopment.meteorclient.utils.player.ChatUtils;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.inventory.ChestMenu;
-import net.minecraft.world.inventory.ContainerInput;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.Vec3;
+import net.minecraft.block.Blocks;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.ItemStack;
+import net.minecraft.screen.GenericContainerScreenHandler;
+import net.minecraft.screen.slot.SlotActionType;
+import net.minecraft.util.Hand;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
 
 import java.util.*;
 import java.util.regex.Matcher;
@@ -83,7 +83,7 @@ public class KitBotModule extends Module {
     private Map<String, Integer> needed;
     private boolean stashing;
     private int ticks, delay, taken;
-    private Vec3 startPos;
+    private Vec3d startPos;
     private Object startDimension;
 
     public KitBotModule() {
@@ -178,13 +178,13 @@ public class KitBotModule extends Module {
 
     @EventHandler
     private void onTick(TickEvent.Post event) {
-        if (mc.player == null || mc.level == null || mc.gameMode == null) return;
+        if (mc.player == null || mc.world == null || mc.interactionManager == null) return;
 
-        if (mc.player.isDeadOrDying()) {
+        if (mc.player.isDead()) {
             if (state != State.WAIT_DEATH && state != State.RESPAWN) reset();
             if (state == State.WAIT_DEATH) setState(State.RESPAWN, commandDelay.get());
             else if (delay-- <= 0) {
-                mc.player.respawn();
+                mc.player.requestRespawn();
                 delay = commandDelay.get();
             }
             return;
@@ -237,18 +237,18 @@ public class KitBotModule extends Module {
 
     private boolean hasShulker() {
         for (int i = 0; i < 36; i++) {
-            if (Utils.isShulker(mc.player.getInventory().getItem(i).getItem())) return true;
+            if (Utils.isShulker(mc.player.getInventory().getStack(i).getItem())) return true;
         }
-        return Utils.isShulker(mc.player.getOffhandItem().getItem());
+        return Utils.isShulker(mc.player.getOffHandStack().getItem());
     }
 
     private void scanChests() {
         chests.clear();
-        BlockPos center = mc.player.blockPosition();
-        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-5, -4, -5), center.offset(5, 5, 5))) {
-            var block = mc.level.getBlockState(pos);
-            boolean container = block.is(Blocks.CHEST) || block.is(Blocks.TRAPPED_CHEST) || block.is(Blocks.BARREL);
-            if (container && mc.player.getEyePosition().distanceTo(Vec3.atCenterOf(pos)) <= 4.5) chests.add(pos.immutable());
+        BlockPos center = mc.player.getBlockPos();
+        for (BlockPos pos : BlockPos.iterate(center.add(-5, -4, -5), center.add(5, 5, 5))) {
+            var block = mc.world.getBlockState(pos);
+            boolean container = block.isOf(Blocks.CHEST) || block.isOf(Blocks.TRAPPED_CHEST) || block.isOf(Blocks.BARREL);
+            if (container && mc.player.getEyePos().distanceTo(Vec3d.ofCenter(pos)) <= 4.5) chests.add(pos.toImmutable());
         }
     }
 
@@ -258,27 +258,27 @@ public class KitBotModule extends Module {
             finishCollecting();
             return;
         }
-        if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-        mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false));
+        if (mc.player.currentScreenHandler != mc.player.playerScreenHandler) mc.player.closeHandledScreen();
+        mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND, new BlockHitResult(Vec3d.ofCenter(pos), Direction.UP, pos, false));
         setState(State.TRANSFER, clickDelay.get() + 6);
     }
 
     private void transfer() {
-        if (!(mc.player.containerMenu instanceof ChestMenu menu)) {
+        if (!(mc.player.currentScreenHandler instanceof GenericContainerScreenHandler menu)) {
             if (ticks > 60) nextChest();
             return;
         }
-        int size = menu.getRowCount() * 9;
+        int size = menu.getRows() * 9;
         int from = stashing ? size : 0;
         int to = stashing ? menu.slots.size() : size;
 
         for (int i = from; i < to && ticks < timeout.get(); i++) {
-            ItemStack stack = menu.slots.get(i).getItem();
+            ItemStack stack = menu.slots.get(i).getStack();
             if (stack.isEmpty() || !Utils.isShulker(stack.getItem())) continue;
 
             String kit = null;
             if (!stashing) {
-                String name = stack.getHoverName().getString().toLowerCase(Locale.ROOT);
+                String name = stack.getName().getString().toLowerCase(Locale.ROOT);
                 for (var entry : needed.entrySet()) {
                     if (entry.getValue() > 0 && name.contains(entry.getKey().toLowerCase(Locale.ROOT))) {
                         kit = entry.getKey();
@@ -288,11 +288,11 @@ public class KitBotModule extends Module {
                 if (kit == null) continue;
                 needed.merge(kit, -1, Integer::sum);
                 taken++;
-            } else if (menu.slots.subList(0, size).stream().allMatch(s -> s.hasItem())) {
+            } else if (menu.slots.subList(0, size).stream().allMatch(s -> s.hasStack())) {
                 break; // chest is full
             }
 
-            mc.gameMode.handleContainerInput(menu.containerId, i, 0, ContainerInput.QUICK_MOVE, mc.player);
+            mc.interactionManager.clickSlot(menu.syncId, i, 0, SlotActionType.QUICK_MOVE, mc.player);
             delay = clickDelay.get();
             return; // one click at a time
         }
@@ -300,7 +300,7 @@ public class KitBotModule extends Module {
     }
 
     private void nextChest() {
-        if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
+        if (mc.player.currentScreenHandler != mc.player.playerScreenHandler) mc.player.closeHandledScreen();
         chests.poll();
         boolean done = stashing ? !hasShulker() : needed.values().stream().allMatch(n -> n <= 0);
         if (done) finishCollecting();
@@ -326,14 +326,14 @@ public class KitBotModule extends Module {
         }
         int missing = needed.values().stream().mapToInt(n -> Math.max(n, 0)).sum();
         reply(order.player, (missing > 0 ? missing + " shulker(s) out of stock. " : "") + "Accept my teleport request.");
-        startPos = mc.player.position();
-        startDimension = mc.level.dimension();
+        startPos = mc.player.getEntityPos();
+        startDimension = mc.world.getRegistryKey();
         ChatUtils.sendPlayerMsg(tpCommand.get().replace("{player}", order.player));
         setState(State.TELEPORT, commandDelay.get());
     }
 
     private void checkTeleport() {
-        boolean moved = mc.level.dimension() != startDimension || mc.player.position().distanceTo(startPos) > tpDistance.get();
+        boolean moved = mc.world.getRegistryKey() != startDimension || mc.player.getEntityPos().distanceTo(startPos) > tpDistance.get();
         if (moved) setState(State.WAIT_TARGET, commandDelay.get());
         else if (ticks > timeout.get()) {
             reply(order.player, "Teleport timed out, order cancelled.");
@@ -342,7 +342,7 @@ public class KitBotModule extends Module {
     }
 
     private void checkTarget() {
-        for (Player p : mc.level.players()) {
+        for (PlayerEntity p : mc.world.getPlayers()) {
             if (p.getGameProfile().name().equalsIgnoreCase(order.player) && p.distanceTo(mc.player) <= dropRange.get()) {
                 lastOrder.put(order.player.toLowerCase(Locale.ROOT), System.currentTimeMillis());
                 ChatUtils.sendPlayerMsg(killCommand.get());
