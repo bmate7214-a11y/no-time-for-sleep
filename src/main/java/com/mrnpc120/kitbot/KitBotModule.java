@@ -192,7 +192,7 @@ public class KitBotModule extends Module {
 
         if (minHealth.get() > 0 && mc.player.getHealth() <= minHealth.get()) {
             error("Low health, stopping.");
-            disable();
+            toggle();
             return;
         }
 
@@ -213,7 +213,7 @@ public class KitBotModule extends Module {
                 if (!hasShulker()) setState(State.RESPAWN, commandDelay.get());
                 else if (ticks > timeout.get()) {
                     error("Kill command did not work, stopping.");
-                    disable();
+                    toggle();
                 }
             }
             case RESPAWN -> {
@@ -311,7 +311,7 @@ public class KitBotModule extends Module {
         if (stashing) {
             if (hasShulker()) {
                 error("No room to put old shulkers back, stopping.");
-                disable();
+                toggle();
                 return;
             }
             stashing = false;
