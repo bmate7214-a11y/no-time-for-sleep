@@ -1,6 +1,6 @@
 # No Time For Sleep (made by MRNPC_120)
 
-Meteor Client addon that delivers kit shulkers. Target: Minecraft 26.3.
+Meteor Client addon that delivers kit shulkers. Target: Minecraft 26.2.
 Status: compiles on GitHub Actions, not yet tested in game.
 
 ## Build

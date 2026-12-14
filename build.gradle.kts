@@ -74,10 +74,9 @@ tasks {
 
     jar {
         inputs.property("archivesName", archivesBaseName)
-        val licenseName = "LICENSE_$archivesBaseName"
 
         from("LICENSE") {
-            rename("LICENSE", licenseName)
+            rename { "${it}_$archivesBaseName" }
         }
     }
 
