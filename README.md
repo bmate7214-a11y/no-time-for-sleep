@@ -28,3 +28,7 @@ The jar is in build/libs. Put it in .minecraft/mods next to Fabric Loader and Me
 
 The player accepts the teleport. The bot drops the kits next to them and returns home.
 Check your server's rules before running a bot.
+
+## Advertiser
+Module "advertiser" in the Kit Bot category sends your messages to chat slowly and backs off on spam warnings.
+Set "server-filter" to your server (default 6b6t.org). Check that the server allows advertising.
