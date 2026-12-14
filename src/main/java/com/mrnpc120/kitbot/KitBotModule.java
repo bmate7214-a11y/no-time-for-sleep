@@ -129,7 +129,7 @@ public class KitBotModule extends Module {
 
         String player = m.group(1);
         String[] args = m.group(2).trim().toLowerCase(Locale.ROOT).split("\\s+");
-        if (player.equalsIgnoreCase(mc.player.getGameProfile().name())) return;
+        if (player.equalsIgnoreCase(mc.player.getGameProfile().getName())) return;
         if (!args[0].equals("!kit") && !args[0].equals("!kits")) return;
         if (whitelistOnly.get() && whitelist.get().stream().noneMatch(player::equalsIgnoreCase)) return;
 
@@ -326,14 +326,14 @@ public class KitBotModule extends Module {
         }
         int missing = needed.values().stream().mapToInt(n -> Math.max(n, 0)).sum();
         reply(order.player, (missing > 0 ? missing + " shulker(s) out of stock. " : "") + "Accept my teleport request.");
-        startPos = mc.player.getEntityPos();
+        startPos = mc.player.getPos();
         startDimension = mc.world.getRegistryKey();
         ChatUtils.sendPlayerMsg(tpCommand.get().replace("{player}", order.player));
         setState(State.TELEPORT, commandDelay.get());
     }
 
     private void checkTeleport() {
-        boolean moved = mc.world.getRegistryKey() != startDimension || mc.player.getEntityPos().distanceTo(startPos) > tpDistance.get();
+        boolean moved = mc.world.getRegistryKey() != startDimension || mc.player.getPos().distanceTo(startPos) > tpDistance.get();
         if (moved) setState(State.WAIT_TARGET, commandDelay.get());
         else if (ticks > timeout.get()) {
             reply(order.player, "Teleport timed out, order cancelled.");
@@ -343,7 +343,7 @@ public class KitBotModule extends Module {
 
     private void checkTarget() {
         for (PlayerEntity p : mc.world.getPlayers()) {
-            if (p.getGameProfile().name().equalsIgnoreCase(order.player) && p.distanceTo(mc.player) <= dropRange.get()) {
+            if (p.getGameProfile().getName().equalsIgnoreCase(order.player) && p.distanceTo(mc.player) <= dropRange.get()) {
                 lastOrder.put(order.player.toLowerCase(Locale.ROOT), System.currentTimeMillis());
                 ChatUtils.sendPlayerMsg(killCommand.get());
                 setState(State.WAIT_DEATH, 0);
