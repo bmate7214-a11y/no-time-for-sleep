@@ -269,15 +269,26 @@ public class KitBotModule extends Module {
 
     /** Returns the kit named on a sign, or null. Reads both sides, all four lines. */
     private String kitOnSign(SignBlockEntity sign) {
-        for (boolean front : new boolean[]{true, false}) {
-            var text = sign.getText(front);
-            for (int i = 0; i < 4; i++) {
-                String line = text.getMessage(i, false).getString().trim().toLowerCase(Locale.ROOT);
-                if (line.isEmpty()) continue;
-                for (String kit : kitNames.get()) {
-                    if (line.equals(kit.toLowerCase(Locale.ROOT))) return kit;
+        try {
+            // The sign side argument changed between versions, so it is looked up at runtime.
+            java.lang.reflect.Method getText = null;
+            for (var m : SignBlockEntity.class.getMethods()) {
+                if (m.getName().equals("getText") && m.getParameterCount() == 1) getText = m;
+            }
+            if (getText == null) return null;
+            for (Object side : getText.getParameterTypes()[0].isEnum() ? getText.getParameterTypes()[0].getEnumConstants() : new Object[]{true, false}) {
+                Object text = getText.invoke(sign, side);
+                var getMessage = text.getClass().getMethod("getMessage", int.class, boolean.class);
+                for (int i = 0; i < 4; i++) {
+                    String line = ((net.minecraft.network.chat.Component) getMessage.invoke(text, i, false)).getString().trim().toLowerCase(Locale.ROOT);
+                    if (line.isEmpty()) continue;
+                    for (String kit : kitNames.get()) {
+                        if (line.equals(kit.toLowerCase(Locale.ROOT))) return kit;
+                    }
                 }
             }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            KitBotAddon.LOG.warn("Could not read sign text", e);
         }
         return null;
     }
