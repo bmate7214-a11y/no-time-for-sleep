@@ -30,7 +30,7 @@ The player accepts the teleport. The bot drops the kits next to them and returns
 Check your server's rules before running a bot.
 
 ## Advertiser
-Module "advertiser" in the Kit Bot category sends your messages to chat slowly and backs off on spam warnings.
+Module "kit-bot-advertiser" in the Kit Bot category sends your messages to chat slowly and backs off on spam warnings.
 Set "server-filter" to your server (default 6b6t.org). Check that the server allows advertising.
 
 ## Signs on chests

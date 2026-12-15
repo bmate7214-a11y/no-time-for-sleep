@@ -45,6 +45,9 @@ public class KitBotModule extends Module {
     private final Setting<Boolean> signedOnly = sgGeneral.add(new BoolSetting.Builder()
         .name("signed-containers-only").description("Only take shulkers from containers that have a kit sign next to them.")
         .defaultValue(false).visible(useSigns::get).build());
+    private final Setting<Boolean> debug = sgGeneral.add(new BoolSetting.Builder()
+        .name("debug").description("Prints in chat what the bot understood from every message that contains !kit.")
+        .defaultValue(false).build());
     private final Setting<Integer> maxPerOrder = sgGeneral.add(new IntSetting.Builder()
         .name("max-shulkers-per-order").defaultValue(5).range(1, 36).sliderRange(1, 36).build());
     private final Setting<String> tpCommand = sgGeneral.add(new StringSetting.Builder()
@@ -129,18 +132,26 @@ public class KitBotModule extends Module {
     private void onMessage(ReceiveMessageEvent event) {
         if (mc.player == null) return;
         Matcher m;
+        String line = event.getMessage().getString();
         try {
-            m = Pattern.compile(messageRegex.get()).matcher(event.getMessage().getString());
+            m = Pattern.compile(messageRegex.get()).matcher(line);
         } catch (java.util.regex.PatternSyntaxException e) {
             return;
         }
-        if (!m.find() || m.groupCount() < 2) return;
+        boolean found = m.find() && m.groupCount() >= 2;
+        if (debug.get() && line.toLowerCase(Locale.ROOT).contains("!kit")) {
+            info("Chat line: %s | whisper-regex matched: %s", line, found);
+        }
+        if (!found) return;
 
         String player = m.group(1);
         String[] args = m.group(2).trim().toLowerCase(Locale.ROOT).split("\\s+");
         if (player.equalsIgnoreCase(mc.player.getGameProfile().name())) return;
         if (!args[0].equals("!kit") && !args[0].equals("!kits")) return;
-        if (whitelistOnly.get() && whitelist.get().stream().noneMatch(player::equalsIgnoreCase)) return;
+        if (whitelistOnly.get() && whitelist.get().stream().noneMatch(player::equalsIgnoreCase)) {
+            if (debug.get()) info("Ignored %s: whitelist-only is on and they are not on the whitelist.", player);
+            return;
+        }
 
         if (args[0].equals("!kits") || args.length == 1) {
             reply(player, "Kits: " + String.join(", ", kitNames.get()) + " | Use: !kit <name> [amount]");

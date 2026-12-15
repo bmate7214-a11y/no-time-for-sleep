@@ -49,7 +49,7 @@ public class AdvertiserModule extends Module {
     private int timer, index, counter, backoff;
 
     public AdvertiserModule() {
-        super(KitBotAddon.CATEGORY, "advertiser", "Slow chat advertiser for your kit bot. Made by MRNPC_120.");
+        super(KitBotAddon.CATEGORY, "kit-bot-advertiser", "Slow chat advertiser for your kit bot. Made by MRNPC_120.");
     }
 
     @Override
