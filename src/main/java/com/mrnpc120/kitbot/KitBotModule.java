@@ -270,7 +270,7 @@ public class KitBotModule extends Module {
     /** Returns the kit named on a sign, or null. Reads both sides, all four lines. */
     private String kitOnSign(SignBlockEntity sign) {
         for (boolean front : new boolean[]{true, false}) {
-            var text = front ? sign.getFrontText() : sign.getBackText();
+            var text = sign.getText(front);
             for (int i = 0; i < 4; i++) {
                 String line = text.getMessage(i, false).getString().trim().toLowerCase(Locale.ROOT);
                 if (line.isEmpty()) continue;
