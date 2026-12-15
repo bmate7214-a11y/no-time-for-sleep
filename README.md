@@ -32,3 +32,9 @@ Check your server's rules before running a bot.
 ## Advertiser
 Module "advertiser" in the Kit Bot category sends your messages to chat slowly and backs off on spam warnings.
 Set "server-filter" to your server (default 6b6t.org). Check that the server allows advertising.
+
+## Signs on chests
+Put a sign on or next to a chest or barrel and write a kit name from the "kits" list on it (exact name, any line, front or back).
+The bot takes every shulker from that container as that kit, whatever the shulker is named.
+Containers with a sign for a kit that is not in the order are skipped. Unsigned containers still work by shulker name,
+unless "signed-containers-only" is on. Containers must still be within about 4 blocks of the bot.

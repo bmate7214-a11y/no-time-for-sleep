@@ -9,6 +9,8 @@ import meteordevelopment.meteorclient.utils.Utils;
 import meteordevelopment.meteorclient.utils.player.ChatUtils;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.entity.BlockEntity;
+import net.minecraft.block.entity.SignBlockEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.screen.GenericContainerScreenHandler;
@@ -37,6 +39,12 @@ public class KitBotModule extends Module {
     private final Setting<List<String>> kitNames = sgGeneral.add(new StringListSetting.Builder()
         .name("kits").description("Kit names. A shulker matches if its name contains the kit name.")
         .defaultValue("pvp", "build").build());
+    private final Setting<Boolean> useSigns = sgGeneral.add(new BoolSetting.Builder()
+        .name("use-signs").description("A sign next to a chest or barrel with a kit name on it marks that container as the source of that kit.")
+        .defaultValue(true).build());
+    private final Setting<Boolean> signedOnly = sgGeneral.add(new BoolSetting.Builder()
+        .name("signed-containers-only").description("Only take shulkers from containers that have a kit sign next to them.")
+        .defaultValue(false).visible(useSigns::get).build());
     private final Setting<Integer> maxPerOrder = sgGeneral.add(new IntSetting.Builder()
         .name("max-shulkers-per-order").defaultValue(5).range(1, 36).sliderRange(1, 36).build());
     private final Setting<String> tpCommand = sgGeneral.add(new StringSetting.Builder()
@@ -78,6 +86,7 @@ public class KitBotModule extends Module {
     private final Deque<Order> queue = new ArrayDeque<>();
     private final Map<String, Long> lastOrder = new HashMap<>();
     private final Deque<BlockPos> chests = new ArrayDeque<>();
+    private final Map<BlockPos, String> signKit = new HashMap<>();
     private State state = State.IDLE;
     private Order order;
     private Map<String, Integer> needed;
@@ -242,14 +251,55 @@ public class KitBotModule extends Module {
         return Utils.isShulker(mc.player.getOffHandStack().getItem());
     }
 
+    private boolean isContainer(BlockPos pos) {
+        var block = mc.world.getBlockState(pos);
+        return block.isOf(Blocks.CHEST) || block.isOf(Blocks.TRAPPED_CHEST) || block.isOf(Blocks.BARREL);
+    }
+
+    /** Returns the kit named on a sign, or null. Reads both sides, all four lines. */
+    private String kitOnSign(SignBlockEntity sign) {
+        for (boolean front : new boolean[]{true, false}) {
+            var text = front ? sign.getFrontText() : sign.getBackText();
+            for (int i = 0; i < 4; i++) {
+                String line = text.getMessage(i, false).getString().trim().toLowerCase(Locale.ROOT);
+                if (line.isEmpty()) continue;
+                for (String kit : kitNames.get()) {
+                    if (line.equals(kit.toLowerCase(Locale.ROOT))) return kit;
+                }
+            }
+        }
+        return null;
+    }
+
     private void scanChests() {
         chests.clear();
+        signKit.clear();
         BlockPos center = mc.player.getBlockPos();
-        for (BlockPos pos : BlockPos.iterate(center.add(-5, -4, -5), center.add(5, 5, 5))) {
-            var block = mc.world.getBlockState(pos);
-            boolean container = block.isOf(Blocks.CHEST) || block.isOf(Blocks.TRAPPED_CHEST) || block.isOf(Blocks.BARREL);
-            if (container && mc.player.getEyePos().distanceTo(Vec3d.ofCenter(pos)) <= 4.5) chests.add(pos.toImmutable());
+
+        if (useSigns.get()) {
+            for (BlockPos pos : BlockPos.iterate(center.add(-7, -6, -7), center.add(7, 7, 7))) {
+                BlockEntity be = mc.world.getBlockEntity(pos);
+                if (!(be instanceof SignBlockEntity sign)) continue;
+                String kit = kitOnSign(sign);
+                if (kit == null) continue;
+                for (Direction d : Direction.values()) {
+                    BlockPos next = pos.offset(d);
+                    if (isContainer(next)) signKit.put(next.toImmutable(), kit);
+                }
+            }
         }
+
+        for (BlockPos pos : BlockPos.iterate(center.add(-5, -4, -5), center.add(5, 5, 5))) {
+            if (!isContainer(pos) || mc.player.getEyePos().distanceTo(Vec3d.ofCenter(pos)) > 4.5) continue;
+            if (!stashing && useSigns.get()) {
+                String kit = signKit.get(pos);
+                if (kit == null && signedOnly.get()) continue;
+                // A container signed for a kit that is not part of this order is skipped.
+                if (kit != null && needed.getOrDefault(kit, 0) <= 0) continue;
+            }
+            chests.add(pos.toImmutable());
+        }
+    }
     }
 
     private void openChest() {
@@ -278,12 +328,20 @@ public class KitBotModule extends Module {
 
             String kit = null;
             if (!stashing) {
+                BlockPos current = chests.peek();
+                String signed = useSigns.get() && current != null ? signKit.get(current) : null;
+                if (signed != null) {
+                    // Signed container: every shulker in it is that kit.
+                    if (needed.getOrDefault(signed, 0) <= 0) continue;
+                    kit = signed;
+                } else {
                 String name = stack.getName().getString().toLowerCase(Locale.ROOT);
                 for (var entry : needed.entrySet()) {
                     if (entry.getValue() > 0 && name.contains(entry.getKey().toLowerCase(Locale.ROOT))) {
                         kit = entry.getKey();
                         break;
                     }
+                }
                 }
                 if (kit == null) continue;
                 needed.merge(kit, -1, Integer::sum);
