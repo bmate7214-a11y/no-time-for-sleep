@@ -300,7 +300,6 @@ public class KitBotModule extends Module {
             chests.add(pos.toImmutable());
         }
     }
-    }
 
     private void openChest() {
         BlockPos pos = chests.peek();
