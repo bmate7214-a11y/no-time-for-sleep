@@ -14,9 +14,9 @@ jobs:
       - run: chmod +x gradlew && ./gradlew build
       - uses: actions/upload-artifact@v4
         with:
-          name: No-Time-For-Sleep
+          name: Kit-Bot
           path: build/libs/*.jar
       - name: Publish the jar as a release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "mc1.21.6-build-${{ github.run_number }}" build/libs/*.jar --title "No Time For Sleep 1.21.6 build ${{ github.run_number }}" --notes "Made by MRNPC_120" --target "${{ github.sha }}"
+        run: gh release create "mc1.21.6-build-${{ github.run_number }}" build/libs/*.jar --title "Kit Bot 1.21.6 build ${{ github.run_number }}" --notes "Made by MRNPC_120" --target "${{ github.sha }}"
