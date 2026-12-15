@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "id": "no-time-for-sleep",
+  "id": "kit-bot",
   "version": "${version}",
-  "name": "No Time For Sleep",
+  "name": "Kit Bot",
   "description": "Kit delivery bot for Meteor Client. Made by MRNPC_120.",
   "authors": ["MRNPC_120"],
   "environment": "client",
