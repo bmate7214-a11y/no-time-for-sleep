@@ -1,4 +1,4 @@
-# No Time For Sleep (made by MRNPC_120)
+# Kit Bot (made by MRNPC_120)
 
 Meteor Client addon that delivers kit shulkers. Target: Minecraft 26.1.2.
 Status: compiles on GitHub Actions, not yet tested in game.
@@ -6,7 +6,7 @@ Status: compiles on GitHub Actions, not yet tested in game.
 ## Build
 Option A (your PC): install JDK 25, then run `gradlew.bat build` (Windows) or `./gradlew build`.
 Option B (GitHub): upload all files to a repository (keep the .github folder),
-open Actions, wait for "Build", download the "No-Time-For-Sleep" artifact.
+open Actions, wait for "Build", download the "Kit-Bot" artifact.
 
 The jar is in build/libs. Put it in .minecraft/mods next to Fabric Loader and Meteor Client.
 
@@ -16,7 +16,7 @@ The jar is in build/libs. Put it in .minecraft/mods next to Fabric Loader and Me
    Keep free space in them.
 3. Set your bed or home there: /sethome stash
 4. Keep the bot's inventory empty. /kill drops EVERYTHING it carries.
-5. Open Meteor, category No Time For Sleep, module kit-bot. Add your kit names to "kits".
+5. Open Meteor, category Kit Bot, module kit-bot. Add your kit names to "kits".
 6. Ask a friend to whisper the bot once and check "whisper-regex" matches the server's format.
 7. Enable the module.
 
@@ -28,3 +28,13 @@ The jar is in build/libs. Put it in .minecraft/mods next to Fabric Loader and Me
 
 The player accepts the teleport. The bot drops the kits next to them and returns home.
 Check your server's rules before running a bot.
+
+## Advertiser
+Module "kit-bot-advertiser" in the Kit Bot category sends your messages to chat slowly and backs off on spam warnings.
+Set "server-filter" to your server (default 6b6t.org). Check that the server allows advertising.
+
+## Signs on chests
+Put a sign on or next to a chest or barrel and write a kit name from the "kits" list on it (exact name, any line, front or back).
+The bot takes every shulker from that container as that kit, whatever the shulker is named.
+Containers with a sign for a kit that is not in the order are skipped. Unsigned containers still work by shulker name,
+unless "signed-containers-only" is on. Containers must still be within about 4 blocks of the bot.
