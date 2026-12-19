@@ -337,6 +337,7 @@ public class KitBotModule extends Module {
     // Discord bot: reads orders from one channel and checks the roles of the person who orders.
 
     private ScheduledExecutorService poller;
+    private DiscordPresence presence;
     private volatile String lastMessageId;
     private boolean warnedIntent;
 
@@ -356,10 +357,16 @@ public class KitBotModule extends Module {
             return t;
         });
         poller.scheduleWithFixedDelay(this::pollDiscord, 2, discordPoll.get(), TimeUnit.SECONDS);
+        presence = new DiscordPresence(token, HTTP, message -> mc.execute(() -> error(message)));
+        presence.start();
         info("Discord bot is listening in channel %s.", discordChannel.get().trim());
     }
 
     private void stopDiscordBot() {
+        if (presence != null) {
+            presence.stop();
+            presence = null;
+        }
         if (poller != null) {
             poller.shutdownNow();
             poller = null;
