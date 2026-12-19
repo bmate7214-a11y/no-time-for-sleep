@@ -11,6 +11,7 @@ import meteordevelopment.orbit.EventHandler;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.block.entity.SignBlockEntity;
+import net.minecraft.client.network.PlayerListEntry;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.screen.GenericContainerScreenHandler;
@@ -65,6 +66,9 @@ public class KitBotModule extends Module {
     private final Setting<String> messageRegex = sgControl.add(new StringSetting.Builder()
         .name("whisper-regex").description("Group 1 = player, group 2 = message. Match it to your server.")
         .defaultValue("^(\\w{3,16}) whispers(?: to you)?: (.+)$").build());
+    private final Setting<Boolean> fallbackDetection = sgControl.add(new BoolSetting.Builder()
+        .name("fallback-detection").description("If the whisper-regex does not match, accept any chat line where an online player's name comes before !kit.")
+        .defaultValue(true).build());
     private final Setting<String> replyCommand = sgControl.add(new StringSetting.Builder()
         .name("reply-command").defaultValue("/msg {player} {message}").build());
     private final Setting<Boolean> whitelistOnly = sgControl.add(new BoolSetting.Builder()
@@ -104,6 +108,8 @@ public class KitBotModule extends Module {
 
     @Override
     public void onActivate() {
+        info("Kit Bot is on. Listening for !kit. Whitelist-only: %s (%d names).", whitelistOnly.get() ? "ON" : "off", whitelist.get().size());
+        if (whitelistOnly.get() && whitelist.get().isEmpty()) warning("Whitelist-only is ON and the whitelist is empty, so everyone is ignored!");
         queue.clear();
         reset();
     }
@@ -131,21 +137,15 @@ public class KitBotModule extends Module {
     @EventHandler
     private void onMessage(ReceiveMessageEvent event) {
         if (mc.player == null) return;
-        Matcher m;
         String line = event.getMessage().getString();
-        try {
-            m = Pattern.compile(messageRegex.get()).matcher(line);
-        } catch (java.util.regex.PatternSyntaxException e) {
-            return;
-        }
-        boolean found = m.find() && m.groupCount() >= 2;
+        String[] parsed = parse(line);
         if (debug.get() && line.toLowerCase(Locale.ROOT).contains("!kit")) {
-            info("Chat line: %s | whisper-regex matched: %s", line, found);
+            info("Chat line: %s | understood: %s", line, parsed == null ? "NOT understood" : parsed[0] + " -> " + parsed[1]);
         }
-        if (!found) return;
+        if (parsed == null) return;
 
-        String player = m.group(1);
-        String[] args = m.group(2).trim().toLowerCase(Locale.ROOT).split("\\s+");
+        String player = parsed[0];
+        String[] args = parsed[1].trim().toLowerCase(Locale.ROOT).split("\\s+");
         if (player.equalsIgnoreCase(mc.player.getGameProfile().name())) return;
         if (!args[0].equals("!kit") && !args[0].equals("!kits")) return;
         if (whitelistOnly.get() && whitelist.get().stream().noneMatch(player::equalsIgnoreCase)) {
@@ -190,7 +190,39 @@ public class KitBotModule extends Module {
         reply(player, "Order accepted. Position in queue: " + queue.size());
     }
 
+    private final Deque<String> recentReplies = new ArrayDeque<>();
+
+    /** Returns {player, message} or null. */
+    private String[] parse(String line) {
+        // Never react to the echo of our own replies.
+        for (String r : recentReplies) if (line.contains(r)) return null;
+        String lower = line.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("you whisper") || lower.startsWith("to ")) return null;
+
+        try {
+            Matcher m = Pattern.compile(messageRegex.get()).matcher(line);
+            if (m.find() && m.groupCount() >= 2) return new String[]{m.group(1), m.group(2)};
+        } catch (java.util.regex.PatternSyntaxException ignored) {}
+
+        int at = lower.indexOf("!kit");
+        if (!fallbackDetection.get() || at < 0 || mc.getNetworkHandler() == null) return null;
+        String before = line.substring(0, at);
+        String best = null;
+        int bestPos = Integer.MAX_VALUE;
+        for (PlayerListEntry e : mc.getNetworkHandler().getPlayerList()) {
+            String name = e.getProfile().name();
+            Matcher w = Pattern.compile("(?<!\\w)" + Pattern.quote(name) + "(?!\\w)").matcher(before);
+            if (w.find() && w.start() < bestPos) {
+                best = name;
+                bestPos = w.start();
+            }
+        }
+        return best == null ? null : new String[]{best, line.substring(at)};
+    }
+
     private void reply(String player, String message) {
+        recentReplies.add(message);
+        while (recentReplies.size() > 20) recentReplies.poll();
         ChatUtils.sendPlayerMsg(replyCommand.get().replace("{player}", player).replace("{message}", message));
     }
 
