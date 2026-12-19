@@ -43,3 +43,6 @@ unless "signed-containers-only" is on. Containers must still be within about 4 b
 - return-mode KILL (default): the bot dies to drop everything. DROP_AND_HOME: it throws the shulkers on the ground and uses the home command, no death.
 - home-protect-radius: the kill command is never used within this many blocks of the spot where you turned the module on.
 - save-coordinates: every delivery is appended to kitbot-coordinates.txt in your .minecraft folder.
+
+## Fixed teleport
+Module "kit-bot-fixed-tp": set target-player, turn it on. The bot sends /tpa to that player, asks again until he accepts, then saves the arrival position to kitbot-coordinates.txt.

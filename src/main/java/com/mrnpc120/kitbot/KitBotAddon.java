@@ -16,6 +16,7 @@ public class KitBotAddon extends MeteorAddon {
         LOG.info("Kit Bot by MRNPC_120 loaded");
         Modules.get().add(new KitBotModule());
         Modules.get().add(new AdvertiserModule());
+        Modules.get().add(new FixedTpModule());
     }
 
     @Override
