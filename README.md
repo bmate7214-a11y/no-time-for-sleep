@@ -38,3 +38,8 @@ Put a sign on or next to a chest or barrel and write a kit name from the "kits" 
 The bot takes every shulker from that container as that kit, whatever the shulker is named.
 Containers with a sign for a kit that is not in the order are skipped. Unsigned containers still work by shulker name,
 unless "signed-containers-only" is on. Containers must still be within about 4 blocks of the bot.
+
+## Return mode and coordinates
+- return-mode KILL (default): the bot dies to drop everything. DROP_AND_HOME: it throws the shulkers on the ground and uses the home command, no death.
+- home-protect-radius: the kill command is never used within this many blocks of the spot where you turned the module on.
+- save-coordinates: every delivery is appended to kitbot-coordinates.txt in your .minecraft folder.

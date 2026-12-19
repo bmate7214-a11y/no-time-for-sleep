@@ -28,7 +28,8 @@ import java.util.regex.Pattern;
 
 /** Kit Bot, made by MRNPC_120. */
 public class KitBotModule extends Module {
-    private enum State { IDLE, OPEN, TRANSFER, TELEPORT, WAIT_TARGET, WAIT_DEATH, RESPAWN, HOME }
+    private enum State { IDLE, OPEN, TRANSFER, TELEPORT, WAIT_TARGET, DROP, WAIT_DEATH, RESPAWN, HOME }
+    public enum ReturnMode { KILL, DROP_AND_HOME }
 
     private record Order(String player, LinkedHashMap<String, Integer> kits) {}
 
@@ -57,6 +58,18 @@ public class KitBotModule extends Module {
         .name("home-command").defaultValue("/home stash").build());
     private final Setting<String> killCommand = sgGeneral.add(new StringSetting.Builder()
         .name("kill-command").defaultValue("/kill").build());
+    private final Setting<ReturnMode> returnMode = sgGeneral.add(new EnumSetting.Builder<ReturnMode>()
+        .name("return-mode").description("KILL: drop everything by dying, then respawn. DROP_AND_HOME: throw the shulkers on the ground and use the home command, no death.")
+        .defaultValue(ReturnMode.KILL).build());
+    private final Setting<Double> homeProtectRadius = sgGeneral.add(new DoubleSetting.Builder()
+        .name("home-protect-radius").description("Never use the kill command within this many blocks of the spot where the module was turned on (your home). 0 = off.")
+        .defaultValue(32).min(0).sliderRange(0, 200).build());
+    private final Setting<Boolean> saveCoords = sgGeneral.add(new BoolSetting.Builder()
+        .name("save-coordinates").description("Append every delivery (player, kits, dimension, x/y/z) to a text file.")
+        .defaultValue(true).build());
+    private final Setting<String> coordsFile = sgGeneral.add(new StringSetting.Builder()
+        .name("coordinates-file").description("File name inside your .minecraft folder.")
+        .defaultValue("kitbot-coordinates.txt").visible(saveCoords::get).build());
     private final Setting<Double> tpDistance = sgGeneral.add(new DoubleSetting.Builder()
         .name("teleport-distance-threshold").defaultValue(24).min(8).sliderRange(8, 100).build());
     private final Setting<Double> dropRange = sgGeneral.add(new DoubleSetting.Builder()
@@ -99,7 +112,8 @@ public class KitBotModule extends Module {
     private Map<String, Integer> needed;
     private boolean stashing;
     private int ticks, delay, taken;
-    private Vec3d startPos;
+    private Vec3d startPos, homePos;
+    private Object homeDimension;
     private Object startDimension;
 
     public KitBotModule() {
@@ -108,6 +122,11 @@ public class KitBotModule extends Module {
 
     @Override
     public void onActivate() {
+        if (mc.player != null && mc.world != null) {
+            homePos = mc.player.getEntityPos();
+            homeDimension = mc.world.getRegistryKey();
+            info("Home position saved: %.0f %.0f %.0f", homePos.x, homePos.y, homePos.z);
+        }
         info("Kit Bot is on. Listening for !kit. Whitelist-only: %s (%d names).", whitelistOnly.get() ? "ON" : "off", whitelist.get().size());
         if (whitelistOnly.get() && whitelist.get().isEmpty()) warning("Whitelist-only is ON and the whitelist is empty, so everyone is ignored!");
         queue.clear();
@@ -260,6 +279,7 @@ public class KitBotModule extends Module {
             case TRANSFER -> transfer();
             case TELEPORT -> checkTeleport();
             case WAIT_TARGET -> checkTarget();
+            case DROP -> dropShulkers();
             case WAIT_DEATH -> {
                 // Another auto-respawn may have handled the death already.
                 if (!hasShulker()) setState(State.RESPAWN, commandDelay.get());
@@ -441,12 +461,49 @@ public class KitBotModule extends Module {
         }
     }
 
+    private void dropShulkers() {
+        if (mc.player.currentScreenHandler != mc.player.playerScreenHandler) mc.player.closeHandledScreen();
+        for (int i = 9; i <= 45; i++) {
+            ItemStack stack = mc.player.playerScreenHandler.getSlot(i).getStack();
+            if (!stack.isEmpty() && Utils.isShulker(stack.getItem())) {
+                mc.interactionManager.clickSlot(0, i, 1, SlotActionType.THROW, mc.player);
+                delay = clickDelay.get();
+                return;
+            }
+        }
+        // Everything dropped: go home.
+        setState(State.RESPAWN, commandDelay.get());
+    }
+
+    private void saveCoordinates() {
+        if (!saveCoords.get()) return;
+        try {
+            var pos = mc.player.getEntityPos();
+            String server = mc.getCurrentServerEntry() != null ? mc.getCurrentServerEntry().address : "singleplayer";
+            String line = String.format(Locale.ROOT, "%s | server=%s | player=%s | kits=%s | dimension=%s | x=%.1f y=%.1f z=%.1f%n",
+                java.time.LocalDateTime.now().withNano(0), server, order.player, order.kits,
+                mc.world.getRegistryKey().getValue(), pos.x, pos.y, pos.z);
+            java.nio.file.Files.writeString(mc.runDirectory.toPath().resolve(coordsFile.get()), line,
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+            info("Saved delivery position: %.0f %.0f %.0f", pos.x, pos.y, pos.z);
+        } catch (Exception e) {
+            error("Could not save coordinates: " + e.getMessage());
+        }
+    }
+
     private void checkTarget() {
         for (PlayerEntity p : mc.world.getPlayers()) {
             if (p.getGameProfile().name().equalsIgnoreCase(order.player) && p.distanceTo(mc.player) <= dropRange.get()) {
                 lastOrder.put(order.player.toLowerCase(Locale.ROOT), System.currentTimeMillis());
-                ChatUtils.sendPlayerMsg(killCommand.get());
-                setState(State.WAIT_DEATH, 0);
+                saveCoordinates();
+                boolean nearHome = homePos != null && homeProtectRadius.get() > 0 && mc.world.getRegistryKey() == homeDimension
+                    && mc.player.getEntityPos().distanceTo(homePos) <= homeProtectRadius.get();
+                if (returnMode.get() == ReturnMode.KILL && !nearHome) {
+                    ChatUtils.sendPlayerMsg(killCommand.get());
+                    setState(State.WAIT_DEATH, 0);
+                } else {
+                    setState(State.DROP, 0);
+                }
                 return;
             }
         }
