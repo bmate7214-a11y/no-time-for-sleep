@@ -23,7 +23,17 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.io.IOException;
 import java.util.*;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -33,7 +43,7 @@ public class KitBotModule extends Module {
     public enum ReturnMode { KILL, DROP_AND_HOME }
 
     private record Order(String player, LinkedHashMap<String, Integer> kits, int priority, String rank) {}
-    private record Rank(String name, int max, int cooldown, int priority, Set<String> players, Set<String> kits) {}
+    private record Rank(String name, int max, int cooldown, int priority, Set<String> players, Set<String> kits, Set<String> roles) {}
 
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgControl = settings.createGroup("Control");
@@ -100,7 +110,7 @@ public class KitBotModule extends Module {
         .name("require-rank").description("Only players listed in a rank below can order. Everyone else is told they need a rank.")
         .defaultValue(false).build());
     private final Setting<List<String>> ranks = sgRanks.add(new StringListSetting.Builder()
-        .name("ranks").description("One rank per line: name|max shulkers|cooldown seconds|priority|player1,player2|kits (or *). Higher priority is served first. Example: vip|10|0|1|Steve,Alex|*")
+        .name("ranks").description("One rank per line: name|max shulkers|cooldown seconds|priority|player1,player2|kits (or *)|discord role ids. Higher priority is served first. Example: vip|10|0|1|Steve,Alex|*|123456789012345678")
         .defaultValue().build());
 
     private final Setting<Boolean> useBaritone = sgBaritone.add(new BoolSetting.Builder()
@@ -119,6 +129,19 @@ public class KitBotModule extends Module {
     private final Setting<Boolean> discordCoords = sgDiscord.add(new BoolSetting.Builder()
         .name("send-coordinates").description("Include the delivery coordinates in the Discord message.")
         .defaultValue(false).build());
+
+    private final Setting<String> discordToken = sgDiscord.add(new StringSetting.Builder()
+        .name("bot-token").description("Discord bot token. SECRET: stored in plain text in your Meteor config, never share it. Empty = bot off.")
+        .defaultValue("").build());
+    private final Setting<String> discordGuild = sgDiscord.add(new StringSetting.Builder()
+        .name("server-id").description("Discord server (guild) ID, used to read the roles of the people who order.")
+        .defaultValue("").build());
+    private final Setting<String> discordChannel = sgDiscord.add(new StringSetting.Builder()
+        .name("channel-id").description("ID of the channel where the bot reads orders like: !kit pvp 2 MinecraftName")
+        .defaultValue("").build());
+    private final Setting<Integer> discordPoll = sgDiscord.add(new IntSetting.Builder()
+        .name("poll-seconds").description("How often the bot checks the channel for new orders.")
+        .defaultValue(5).range(3, 60).sliderRange(3, 30).build());
 
     private final Setting<Integer> clickDelay = sgTiming.add(new IntSetting.Builder()
         .name("click-delay-ticks").defaultValue(4).range(1, 40).sliderRange(1, 40).build());
@@ -166,6 +189,7 @@ public class KitBotModule extends Module {
         if (useBaritone.get() && PathManagers.get().getName().equalsIgnoreCase("none")) {
             warning("use-baritone is on, but Baritone was not found. Install Baritone, or turn use-baritone off.");
         }
+        startDiscordBot();
         queue.clear();
         reset();
     }
@@ -173,6 +197,7 @@ public class KitBotModule extends Module {
     @Override
     public void onDeactivate() {
         stopPath();
+        stopDiscordBot();
     }
 
     @EventHandler
@@ -219,9 +244,13 @@ public class KitBotModule extends Module {
             return;
         }
 
-        Rank rank = rankOf(player);
+        handleOrder(player, args, rankOf(player), message -> reply(player, message));
+    }
+
+    /** Shared by in-game whispers and Discord. args[0] is !kit, the rest are kit names and amounts. */
+    private void handleOrder(String player, String[] args, Rank rank, Consumer<String> say) {
         if (requireRank.get() && rank == null) {
-            reply(player, "Only ranked players can order kits.");
+            say.accept("Only ranked players can order kits.");
             return;
         }
         int maxAllowed = rank != null ? rank.max() : maxPerOrder.get();
@@ -233,11 +262,11 @@ public class KitBotModule extends Module {
             String requested = args[i];
             String kit = kitNames.get().stream().filter(requested::equalsIgnoreCase).findFirst().orElse(null);
             if (kit == null) {
-                reply(player, "Unknown kit: " + requested);
+                say.accept("Unknown kit: " + requested);
                 return;
             }
             if (rank != null && rank.kits() != null && !rank.kits().contains(kit.toLowerCase(Locale.ROOT))) {
-                reply(player, "Your rank cannot order the " + kit + " kit.");
+                say.accept("Your rank cannot order the " + kit + " kit.");
                 return;
             }
             int amount = 1;
@@ -247,21 +276,21 @@ public class KitBotModule extends Module {
             total += amount;
         }
         if (total > maxAllowed) {
-            reply(player, "Maximum " + maxAllowed + " shulkers per order.");
+            say.accept("Maximum " + maxAllowed + " shulkers per order.");
             return;
         }
         if ((order != null && order.player.equalsIgnoreCase(player)) || queue.stream().anyMatch(o -> o.player.equalsIgnoreCase(player))) {
-            reply(player, "You already have an order.");
+            say.accept("You already have an order.");
             return;
         }
         long wait = lastOrder.getOrDefault(player.toLowerCase(Locale.ROOT), 0L) + cooldownSeconds * 1000L - System.currentTimeMillis();
         if (wait > 0) {
-            reply(player, "Please wait " + (wait / 1000 + 1) + " seconds.");
+            say.accept("Please wait " + (wait / 1000 + 1) + " seconds.");
             return;
         }
         Order placed = new Order(player, kits, rank != null ? rank.priority() : 0, rank != null ? rank.name() : "default");
         int position = enqueue(placed);
-        reply(player, "Order accepted. Position in queue: " + position);
+        say.accept("Order accepted. Position in queue: " + position);
         discord("[Kit Bot] Order from " + player + " (rank: " + placed.rank() + "): " + kits + " - queue position " + position);
     }
 
@@ -297,15 +326,167 @@ public class KitBotModule extends Module {
                 kits = new HashSet<>();
                 for (String k : f[5].split(",")) if (!k.isBlank()) kits.add(k.trim().toLowerCase(Locale.ROOT));
             }
-            return new Rank(f[0].trim(), Integer.parseInt(f[1].trim()), Integer.parseInt(f[2].trim()), Integer.parseInt(f[3].trim()), players, kits);
+            Set<String> roles = new HashSet<>();
+            if (f.length > 6) for (String id : f[6].split(",")) if (!id.isBlank()) roles.add(id.trim());
+            return new Rank(f[0].trim(), Integer.parseInt(f[1].trim()), Integer.parseInt(f[2].trim()), Integer.parseInt(f[3].trim()), players, kits, roles);
         } catch (NumberFormatException e) {
             return null;
         }
     }
 
+    // Discord bot: reads orders from one channel and checks the roles of the person who orders.
+
+    private ScheduledExecutorService poller;
+    private volatile String lastMessageId;
+    private boolean warnedIntent;
+
+    private void startDiscordBot() {
+        stopDiscordBot();
+        String token = discordToken.get().trim();
+        if (token.isEmpty()) return;
+        if (!discordGuild.get().trim().matches("\\d{5,25}") || !discordChannel.get().trim().matches("\\d{5,25}")) {
+            warning("Discord bot: server-id and channel-id must be numbers (Discord > Settings > Advanced > Developer Mode, then right click > Copy ID).");
+            return;
+        }
+        lastMessageId = null;
+        warnedIntent = false;
+        poller = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "kit-bot-discord");
+            t.setDaemon(true);
+            return t;
+        });
+        poller.scheduleWithFixedDelay(this::pollDiscord, 2, discordPoll.get(), TimeUnit.SECONDS);
+        info("Discord bot is listening in channel %s.", discordChannel.get().trim());
+    }
+
+    private void stopDiscordBot() {
+        if (poller != null) {
+            poller.shutdownNow();
+            poller = null;
+        }
+    }
+
+    private JsonElement discordApi(String method, String path, String json) throws Exception {
+        var builder = java.net.http.HttpRequest.newBuilder(java.net.URI.create("https://discord.com/api/v10" + path))
+            .header("Authorization", "Bot " + discordToken.get().trim())
+            .header("User-Agent", "DiscordBot (https://github.com/bmate7214-a11y/no-time-for-sleep-kit-bot, 1.0)")
+            .header("Content-Type", "application/json")
+            .timeout(java.time.Duration.ofSeconds(10));
+        var request = method.equals("POST")
+            ? builder.POST(java.net.http.HttpRequest.BodyPublishers.ofString(json)).build()
+            : builder.GET().build();
+        var response = HTTP.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() / 100 != 2) throw new IOException("Discord HTTP " + response.statusCode());
+        return JsonParser.parseString(response.body());
+    }
+
+    private void pollDiscord() {
+        try {
+            String channel = discordChannel.get().trim();
+            String query = lastMessageId == null ? "?limit=1" : "?limit=20&after=" + lastMessageId;
+            JsonArray array = discordApi("GET", "/channels/" + channel + "/messages" + query, null).getAsJsonArray();
+            if (array.isEmpty()) {
+                if (lastMessageId == null) lastMessageId = "0";
+                return;
+            }
+            List<JsonObject> messages = new ArrayList<>();
+            for (JsonElement e : array) messages.add(e.getAsJsonObject());
+            messages.sort(Comparator.comparingLong(m -> Long.parseLong(m.get("id").getAsString())));
+            boolean first = lastMessageId == null;
+            lastMessageId = messages.get(messages.size() - 1).get("id").getAsString();
+            if (first) return; // old messages are never treated as orders
+            for (JsonObject m : messages) handleDiscordMessage(m);
+        } catch (Exception e) {
+            if (String.valueOf(e.getMessage()).contains("HTTP 401") || String.valueOf(e.getMessage()).contains("HTTP 403")) {
+                mc.execute(() -> error("Discord rejected the bot (%s). Check bot-token, channel-id and the bot's permissions. Discord bot stopped.", e.getMessage()));
+                stopDiscordBot();
+            } else {
+                KitBotAddon.LOG.warn("Discord poll failed: {}", e.getMessage());
+            }
+        }
+    }
+
+    private void handleDiscordMessage(JsonObject m) throws Exception {
+        JsonObject author = m.getAsJsonObject("author");
+        if (author.has("bot") && author.get("bot").getAsBoolean()) return;
+        String content = m.get("content").getAsString().trim();
+        if (content.isEmpty()) {
+            if (!warnedIntent) {
+                warnedIntent = true;
+                mc.execute(() -> warning("Discord messages arrive empty. Turn on MESSAGE CONTENT INTENT for the bot in the Discord Developer Portal."));
+            }
+            return;
+        }
+        String[] args = content.split("\\s+");
+        String command = args[0].toLowerCase(Locale.ROOT);
+        if (!command.equals("!kit") && !command.equals("!kits")) return;
+
+        Set<String> roles = new HashSet<>();
+        if (command.equals("!kit")) {
+            try {
+                JsonObject member = discordApi("GET", "/guilds/" + discordGuild.get().trim() + "/members/" + author.get("id").getAsString(), null).getAsJsonObject();
+                for (JsonElement e : member.getAsJsonArray("roles")) roles.add(e.getAsString());
+            } catch (IOException e) {
+                botSay("I could not read your Discord roles, so I cannot take the order.");
+                return;
+            }
+        }
+        mc.execute(() -> discordOrder(args, roles));
+    }
+
+    /** Runs on the game thread. Format: !kit <kit> [amount] ... <MinecraftName> */
+    private void discordOrder(String[] args, Set<String> roles) {
+        if (mc.player == null || mc.world == null || !isActive()) return;
+        if (args[0].equalsIgnoreCase("!kits")) {
+            botSay("Kits: " + String.join(", ", kitNames.get()) + " | Use: !kit <kit> [amount] <MinecraftName>");
+            return;
+        }
+        String player = args[args.length - 1];
+        if (args.length < 3 || !player.matches("\\w{3,16}")) {
+            botSay("Use: !kit <kit> [amount] <MinecraftName>, for example: !kit " + (kitNames.get().isEmpty() ? "pvp" : kitNames.get().get(0)) + " 2 Steve");
+            return;
+        }
+        String[] orderArgs = new String[args.length - 1];
+        for (int i = 0; i < orderArgs.length; i++) orderArgs[i] = args[i].toLowerCase(Locale.ROOT);
+        handleOrder(player, orderArgs, rankFromRoles(roles), this::botSay);
+    }
+
+    private Rank rankFromRoles(Set<String> roles) {
+        Rank best = null;
+        for (String raw : ranks.get()) {
+            Rank r = parseRank(raw);
+            if (r == null || r.roles().stream().noneMatch(roles::contains)) continue;
+            if (best == null || r.priority() > best.priority()) best = r;
+        }
+        return best;
+    }
+
+    private void botSay(String message) {
+        var pool = poller;
+        if (pool == null) return;
+        try {
+            JsonObject body = new JsonObject();
+            body.addProperty("content", message.length() > 1800 ? message.substring(0, 1800) : message);
+            JsonObject allowed = new JsonObject();
+            allowed.add("parse", new JsonArray()); // never ping anyone
+            body.add("allowed_mentions", allowed);
+            String channel = discordChannel.get().trim();
+            pool.execute(() -> {
+                try {
+                    discordApi("POST", "/channels/" + channel + "/messages", body.toString());
+                } catch (Exception e) {
+                    KitBotAddon.LOG.warn("Discord message failed: {}", e.getMessage());
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {}
+    }
+
     private void discord(String message) {
         String url = discordUrl.get().trim();
-        if (url.isEmpty()) return;
+        if (url.isEmpty()) {
+            botSay(message);
+            return;
+        }
         // Only real Discord webhooks are allowed, so the URL setting cannot be used to send data elsewhere.
         if (!url.startsWith("https://discord.com/api/webhooks/") && !url.startsWith("https://discordapp.com/api/webhooks/")) return;
         try {

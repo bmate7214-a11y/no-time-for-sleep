@@ -60,3 +60,11 @@ to the spot where you turned the module on when idle.
 ## Discord
 Paste a Discord webhook URL into `webhook-url`. The bot posts new orders, deliveries, stock problems and stops
 to that channel. It cannot take orders from Discord. Keep the URL secret.
+
+## Discord bot (orders and roles)
+1. https://discord.com/developers/applications > New Application > Bot. Turn on MESSAGE CONTENT INTENT. Copy the token.
+2. OAuth2 > URL Generator: scope `bot`, permissions View Channel, Read Message History, Send Messages. Open the link and add the bot to your server.
+3. Discord > Settings > Advanced > Developer Mode. Right click the server, the channel and the roles > Copy ID.
+4. In the module (Discord group) set bot-token, server-id, channel-id.
+5. Rank lines get a 7th field with role IDs: `vip|10|0|1||*|ROLEID1,ROLEID2`.
+6. In the channel: `!kit pvp 2 MinecraftName`. The bot checks the Discord role, applies the rank limits and queues the order.
