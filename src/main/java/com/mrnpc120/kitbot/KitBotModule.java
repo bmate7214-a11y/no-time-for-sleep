@@ -3,6 +3,7 @@ package com.mrnpc120.kitbot;
 import meteordevelopment.meteorclient.events.game.GameLeftEvent;
 import meteordevelopment.meteorclient.events.game.ReceiveMessageEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
+import meteordevelopment.meteorclient.pathing.PathManagers;
 import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.Utils;
@@ -28,15 +29,19 @@ import java.util.regex.Pattern;
 
 /** Kit Bot, made by MRNPC_120. */
 public class KitBotModule extends Module {
-    private enum State { IDLE, OPEN, TRANSFER, TELEPORT, WAIT_TARGET, DROP, WAIT_DEATH, RESPAWN, HOME }
+    private enum State { IDLE, WALK, OPEN, TRANSFER, TELEPORT, WAIT_TARGET, DROP, WAIT_DEATH, RESPAWN, HOME }
     public enum ReturnMode { KILL, DROP_AND_HOME }
 
-    private record Order(String player, LinkedHashMap<String, Integer> kits) {}
+    private record Order(String player, LinkedHashMap<String, Integer> kits, int priority, String rank) {}
+    private record Rank(String name, int max, int cooldown, int priority, Set<String> players, Set<String> kits) {}
 
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgControl = settings.createGroup("Control");
     private final SettingGroup sgTiming = settings.createGroup("Timing");
     private final SettingGroup sgSafety = settings.createGroup("Safety");
+    private final SettingGroup sgRanks = settings.createGroup("Ranks");
+    private final SettingGroup sgBaritone = settings.createGroup("Baritone");
+    private final SettingGroup sgDiscord = settings.createGroup("Discord");
 
     private final Setting<List<String>> kitNames = sgGeneral.add(new StringListSetting.Builder()
         .name("kits").description("Kit names. A shulker matches if its name contains the kit name.")
@@ -91,6 +96,30 @@ public class KitBotModule extends Module {
     private final Setting<Integer> cooldown = sgControl.add(new IntSetting.Builder()
         .name("cooldown-seconds").defaultValue(60).min(0).sliderRange(0, 600).build());
 
+    private final Setting<Boolean> requireRank = sgRanks.add(new BoolSetting.Builder()
+        .name("require-rank").description("Only players listed in a rank below can order. Everyone else is told they need a rank.")
+        .defaultValue(false).build());
+    private final Setting<List<String>> ranks = sgRanks.add(new StringListSetting.Builder()
+        .name("ranks").description("One rank per line: name|max shulkers|cooldown seconds|priority|player1,player2|kits (or *). Higher priority is served first. Example: vip|10|0|1|Steve,Alex|*")
+        .defaultValue().build());
+
+    private final Setting<Boolean> useBaritone = sgBaritone.add(new BoolSetting.Builder()
+        .name("use-baritone").description("Walk to containers that are farther away (needs Baritone installed with Meteor).")
+        .defaultValue(false).build());
+    private final Setting<Integer> searchRadius = sgBaritone.add(new IntSetting.Builder()
+        .name("search-radius").description("How far to look for kit containers and signs.")
+        .defaultValue(24).range(6, 64).sliderRange(6, 64).visible(useBaritone::get).build());
+    private final Setting<Boolean> walkHome = sgBaritone.add(new BoolSetting.Builder()
+        .name("walk-home-when-idle").description("When there is no order, walk back to the spot where the module was turned on.")
+        .defaultValue(true).visible(useBaritone::get).build());
+
+    private final Setting<String> discordUrl = sgDiscord.add(new StringSetting.Builder()
+        .name("webhook-url").description("Discord webhook URL (Channel settings > Integrations > Webhooks). Empty = off. Keep it secret.")
+        .defaultValue("").build());
+    private final Setting<Boolean> discordCoords = sgDiscord.add(new BoolSetting.Builder()
+        .name("send-coordinates").description("Include the delivery coordinates in the Discord message.")
+        .defaultValue(false).build());
+
     private final Setting<Integer> clickDelay = sgTiming.add(new IntSetting.Builder()
         .name("click-delay-ticks").defaultValue(4).range(1, 40).sliderRange(1, 40).build());
     private final Setting<Integer> commandDelay = sgTiming.add(new IntSetting.Builder()
@@ -103,7 +132,8 @@ public class KitBotModule extends Module {
         .name("low-health-stop").description("Disables the bot at or below this health. 0 = off.")
         .defaultValue(8).min(0).sliderRange(0, 20).build());
 
-    private final Deque<Order> queue = new ArrayDeque<>();
+    private final LinkedList<Order> queue = new LinkedList<>();
+    private static final java.net.http.HttpClient HTTP = java.net.http.HttpClient.newHttpClient();
     private final Map<String, Long> lastOrder = new HashMap<>();
     private final Deque<BlockPos> chests = new ArrayDeque<>();
     private final Map<BlockPos, String> signKit = new HashMap<>();
@@ -111,7 +141,8 @@ public class KitBotModule extends Module {
     private Order order;
     private Map<String, Integer> needed;
     private boolean stashing;
-    private int ticks, delay, taken;
+    private int ticks, delay, taken, walkTries;
+    private BlockPos standPos;
     private Vec3d startPos, homePos;
     private Object homeDimension;
     private Object startDimension;
@@ -129,8 +160,19 @@ public class KitBotModule extends Module {
         }
         info("Kit Bot is on. Listening for !kit. Whitelist-only: %s (%d names).", whitelistOnly.get() ? "ON" : "off", whitelist.get().size());
         if (whitelistOnly.get() && whitelist.get().isEmpty()) warning("Whitelist-only is ON and the whitelist is empty, so everyone is ignored!");
+        for (String raw : ranks.get()) {
+            if (parseRank(raw) == null) warning("Invalid rank line (ignored): %s", raw);
+        }
+        if (useBaritone.get() && PathManagers.get().getName().equalsIgnoreCase("none")) {
+            warning("use-baritone is on, but Baritone was not found. Install Baritone, or turn use-baritone off.");
+        }
         queue.clear();
         reset();
+    }
+
+    @Override
+    public void onDeactivate() {
+        stopPath();
     }
 
     @EventHandler
@@ -177,6 +219,14 @@ public class KitBotModule extends Module {
             return;
         }
 
+        Rank rank = rankOf(player);
+        if (requireRank.get() && rank == null) {
+            reply(player, "Only ranked players can order kits.");
+            return;
+        }
+        int maxAllowed = rank != null ? rank.max() : maxPerOrder.get();
+        int cooldownSeconds = rank != null ? rank.cooldown() : cooldown.get();
+
         LinkedHashMap<String, Integer> kits = new LinkedHashMap<>();
         int total = 0;
         for (int i = 1; i < args.length; i++) {
@@ -186,27 +236,92 @@ public class KitBotModule extends Module {
                 reply(player, "Unknown kit: " + requested);
                 return;
             }
+            if (rank != null && rank.kits() != null && !rank.kits().contains(kit.toLowerCase(Locale.ROOT))) {
+                reply(player, "Your rank cannot order the " + kit + " kit.");
+                return;
+            }
             int amount = 1;
             if (i + 1 < args.length && args[i + 1].matches("\\d{1,2}")) amount = Integer.parseInt(args[++i]);
             if (amount < 1) return;
             kits.merge(kit, amount, Integer::sum);
             total += amount;
         }
-        if (total > maxPerOrder.get()) {
-            reply(player, "Maximum " + maxPerOrder.get() + " shulkers per order.");
+        if (total > maxAllowed) {
+            reply(player, "Maximum " + maxAllowed + " shulkers per order.");
             return;
         }
         if ((order != null && order.player.equalsIgnoreCase(player)) || queue.stream().anyMatch(o -> o.player.equalsIgnoreCase(player))) {
             reply(player, "You already have an order.");
             return;
         }
-        long wait = lastOrder.getOrDefault(player.toLowerCase(Locale.ROOT), 0L) + cooldown.get() * 1000L - System.currentTimeMillis();
+        long wait = lastOrder.getOrDefault(player.toLowerCase(Locale.ROOT), 0L) + cooldownSeconds * 1000L - System.currentTimeMillis();
         if (wait > 0) {
             reply(player, "Please wait " + (wait / 1000 + 1) + " seconds.");
             return;
         }
-        queue.add(new Order(player, kits));
-        reply(player, "Order accepted. Position in queue: " + queue.size());
+        Order placed = new Order(player, kits, rank != null ? rank.priority() : 0, rank != null ? rank.name() : "default");
+        int position = enqueue(placed);
+        reply(player, "Order accepted. Position in queue: " + position);
+        discord("[Kit Bot] Order from " + player + " (rank: " + placed.rank() + "): " + kits + " - queue position " + position);
+    }
+
+    /** Higher priority goes first; equal priority keeps the order of arrival. */
+    private int enqueue(Order o) {
+        int i = 0;
+        for (Order q : queue) {
+            if (q.priority() < o.priority()) break;
+            i++;
+        }
+        queue.add(i, o);
+        return i + 1;
+    }
+
+    private Rank rankOf(String player) {
+        Rank best = null;
+        for (String raw : ranks.get()) {
+            Rank r = parseRank(raw);
+            if (r != null && r.players().contains(player.toLowerCase(Locale.ROOT)) && (best == null || r.priority() > best.priority())) best = r;
+        }
+        return best;
+    }
+
+    /** name|max|cooldown|priority|player1,player2|kit1,kit2 (last field optional, * = all). */
+    private Rank parseRank(String raw) {
+        String[] f = raw.split("\\|", -1);
+        if (f.length < 5) return null;
+        try {
+            Set<String> players = new HashSet<>();
+            for (String n : f[4].split(",")) if (!n.isBlank()) players.add(n.trim().toLowerCase(Locale.ROOT));
+            Set<String> kits = null;
+            if (f.length > 5 && !f[5].isBlank() && !f[5].trim().equals("*")) {
+                kits = new HashSet<>();
+                for (String k : f[5].split(",")) if (!k.isBlank()) kits.add(k.trim().toLowerCase(Locale.ROOT));
+            }
+            return new Rank(f[0].trim(), Integer.parseInt(f[1].trim()), Integer.parseInt(f[2].trim()), Integer.parseInt(f[3].trim()), players, kits);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private void discord(String message) {
+        String url = discordUrl.get().trim();
+        if (url.isEmpty()) return;
+        // Only real Discord webhooks are allowed, so the URL setting cannot be used to send data elsewhere.
+        if (!url.startsWith("https://discord.com/api/webhooks/") && !url.startsWith("https://discordapp.com/api/webhooks/")) return;
+        try {
+            var body = new com.google.gson.JsonObject();
+            body.addProperty("username", "Kit Bot");
+            body.addProperty("content", message.length() > 1800 ? message.substring(0, 1800) : message);
+            var allowed = new com.google.gson.JsonObject();
+            allowed.add("parse", new com.google.gson.JsonArray()); // never ping anyone
+            body.add("allowed_mentions", allowed);
+            var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create(url))
+                .header("Content-Type", "application/json")
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body.toString())).build();
+            HTTP.sendAsync(request, java.net.http.HttpResponse.BodyHandlers.discarding());
+        } catch (Exception e) {
+            KitBotAddon.LOG.warn("Discord webhook failed: {}", e.getMessage());
+        }
     }
 
     private final Deque<String> recentReplies = new ArrayDeque<>();
@@ -263,6 +378,7 @@ public class KitBotModule extends Module {
 
         if (minHealth.get() > 0 && mc.player.getHealth() <= minHealth.get()) {
             error("Low health, stopping.");
+            discord("[Kit Bot] Stopped: low health.");
             disable();
             return;
         }
@@ -275,6 +391,7 @@ public class KitBotModule extends Module {
 
         switch (state) {
             case IDLE -> startNext();
+            case WALK -> walk();
             case OPEN -> openChest();
             case TRANSFER -> transfer();
             case TELEPORT -> checkTeleport();
@@ -298,13 +415,27 @@ public class KitBotModule extends Module {
 
     private void startNext() {
         order = queue.poll();
-        if (order == null) return;
+        if (order == null) {
+            returnHome();
+            return;
+        }
+        stopPath();
         needed = new LinkedHashMap<>(order.kits);
         taken = 0;
         // Anything left from a failed order goes back first, so it is never given to someone else.
         stashing = hasShulker();
         scanChests();
         setState(State.OPEN, 0);
+    }
+
+    private void returnHome() {
+        if (!useBaritone.get() || !walkHome.get() || homePos == null || mc.world.getRegistryKey() != homeDimension) return;
+        if (ticks % 100 != 0 || PathManagers.get().isPathing()) return;
+        if (mc.player.getEntityPos().distanceTo(homePos) > 4) PathManagers.get().moveTo(BlockPos.ofFloored(homePos));
+    }
+
+    private void stopPath() {
+        if (useBaritone.get() && PathManagers.get().isPathing()) PathManagers.get().stop();
     }
 
     private boolean hasShulker() {
@@ -338,9 +469,12 @@ public class KitBotModule extends Module {
         chests.clear();
         signKit.clear();
         BlockPos center = mc.player.getBlockPos();
+        boolean far = useBaritone.get();
+        int r = far ? searchRadius.get() : 5;
+        int ry = far ? Math.max(4, r / 2) : 4;
 
         if (useSigns.get()) {
-            for (BlockPos pos : BlockPos.iterate(center.add(-7, -6, -7), center.add(7, 7, 7))) {
+            for (BlockPos pos : BlockPos.iterate(center.add(-r - 2, -ry - 2, -r - 2), center.add(r + 2, ry + 3, r + 2))) {
                 BlockEntity be = mc.world.getBlockEntity(pos);
                 if (!(be instanceof SignBlockEntity sign)) continue;
                 String kit = kitOnSign(sign);
@@ -352,15 +486,70 @@ public class KitBotModule extends Module {
             }
         }
 
-        for (BlockPos pos : BlockPos.iterate(center.add(-5, -4, -5), center.add(5, 5, 5))) {
-            if (!isContainer(pos) || mc.player.getEyePos().distanceTo(Vec3d.ofCenter(pos)) > 4.5) continue;
+        List<BlockPos> found = new ArrayList<>();
+        for (BlockPos pos : BlockPos.iterate(center.add(-r, -ry, -r), center.add(r, ry + 1, r))) {
+            if (!isContainer(pos)) continue;
+            if (!far && mc.player.getEyePos().distanceTo(Vec3d.ofCenter(pos)) > 4.5) continue;
             if (!stashing && useSigns.get()) {
                 String kit = signKit.get(pos);
                 if (kit == null && signedOnly.get()) continue;
                 // A container signed for a kit that is not part of this order is skipped.
                 if (kit != null && needed.getOrDefault(kit, 0) <= 0) continue;
             }
-            chests.add(pos.toImmutable());
+            found.add(pos.toImmutable());
+        }
+        found.sort(Comparator.comparingDouble(pos -> pos.getSquaredDistance(center)));
+        chests.addAll(found);
+    }
+
+    // Walking to far containers with Baritone
+
+    private BlockPos standNear(BlockPos chest) {
+        BlockPos best = null;
+        double bestDistance = Double.MAX_VALUE;
+        BlockPos here = mc.player.getBlockPos();
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    BlockPos p = chest.add(dx, dy, dz);
+                    if (!mc.world.getBlockState(p).isAir() || !mc.world.getBlockState(p.up()).isAir() || mc.world.getBlockState(p.down()).isAir()) continue;
+                    if (new Vec3d(p.getX() + 0.5, p.getY() + 1.62, p.getZ() + 0.5).distanceTo(Vec3d.ofCenter(chest)) > 4.0) continue;
+                    double d = p.getSquaredDistance(here);
+                    if (d < bestDistance) {
+                        bestDistance = d;
+                        best = p.toImmutable();
+                    }
+                }
+            }
+        }
+        return best != null ? best : chest.up();
+    }
+
+    private void walk() {
+        BlockPos pos = chests.peek();
+        if (pos == null) {
+            stopPath();
+            finishCollecting();
+            return;
+        }
+        if (mc.player.getEyePos().distanceTo(Vec3d.ofCenter(pos)) <= 4.0) {
+            stopPath();
+            setState(State.OPEN, clickDelay.get());
+            return;
+        }
+        boolean giveUp = ticks > timeout.get() * 2;
+        if (!giveUp && !PathManagers.get().isPathing() && ticks > 40) {
+            if (++walkTries > 2) giveUp = true;
+            else {
+                PathManagers.get().moveTo(standPos);
+                ticks = 0;
+            }
+        }
+        if (giveUp) {
+            stopPath();
+            warning("Could not reach the container at %d %d %d, skipping it.", pos.getX(), pos.getY(), pos.getZ());
+            chests.poll();
+            setState(State.OPEN, 0);
         }
     }
 
@@ -368,6 +557,13 @@ public class KitBotModule extends Module {
         BlockPos pos = chests.peek();
         if (pos == null) {
             finishCollecting();
+            return;
+        }
+        if (useBaritone.get() && mc.player.getEyePos().distanceTo(Vec3d.ofCenter(pos)) > 4.5) {
+            walkTries = 0;
+            standPos = standNear(pos);
+            PathManagers.get().moveTo(standPos);
+            setState(State.WALK, 20);
             return;
         }
         if (mc.player.currentScreenHandler != mc.player.playerScreenHandler) mc.player.closeHandledScreen();
@@ -441,6 +637,7 @@ public class KitBotModule extends Module {
         }
         if (taken == 0 || !hasShulker()) {
             reply(order.player, "Sorry, that kit is out of stock.");
+            discord("[Kit Bot] Out of stock for " + order.player + ": " + order.kits());
             reset();
             return;
         }
@@ -457,6 +654,7 @@ public class KitBotModule extends Module {
         if (moved) setState(State.WAIT_TARGET, commandDelay.get());
         else if (ticks > timeout.get()) {
             reply(order.player, "Teleport timed out, order cancelled.");
+            discord("[Kit Bot] Teleport timed out for " + order.player + ", order cancelled.");
             reset();
         }
     }
@@ -496,6 +694,9 @@ public class KitBotModule extends Module {
             if (p.getGameProfile().name().equalsIgnoreCase(order.player) && p.distanceTo(mc.player) <= dropRange.get()) {
                 lastOrder.put(order.player.toLowerCase(Locale.ROOT), System.currentTimeMillis());
                 saveCoordinates();
+                var at = mc.player.getEntityPos();
+                discord("[Kit Bot] Delivered to " + order.player + ": " + order.kits()
+                    + (discordCoords.get() ? String.format(Locale.ROOT, " at %.0f %.0f %.0f (%s)", at.x, at.y, at.z, mc.world.getRegistryKey().getValue()) : ""));
                 boolean nearHome = homePos != null && homeProtectRadius.get() > 0 && mc.world.getRegistryKey() == homeDimension
                     && mc.player.getEntityPos().distanceTo(homePos) <= homeProtectRadius.get();
                 if (returnMode.get() == ReturnMode.KILL && !nearHome) {

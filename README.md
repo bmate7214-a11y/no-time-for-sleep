@@ -46,3 +46,17 @@ unless "signed-containers-only" is on. Containers must still be within about 4 b
 
 ## Fixed teleport
 Module "kit-bot-fixed-tp": set target-player, turn it on. The bot sends /tpa to that player, asks again until he accepts, then saves the arrival position to kitbot-coordinates.txt.
+
+## Ranks
+Settings group "Ranks". One line per rank: `name|max shulkers|cooldown seconds|priority|player1,player2|kits`
+(kits optional, `*` = all). Example: `vip|10|0|1|Steve,Alex|pvp,build`. Higher priority is served first.
+Turn on `require-rank` so only ranked players can order.
+
+## Baritone
+Turn on `use-baritone` (Baritone must be installed). The bot looks for kit containers/signs within `search-radius`
+and walks to them. Use kit signs and `signed-containers-only` so it does not visit every chest. It walks back
+to the spot where you turned the module on when idle.
+
+## Discord
+Paste a Discord webhook URL into `webhook-url`. The bot posts new orders, deliveries, stock problems and stops
+to that channel. It cannot take orders from Discord. Keep the URL secret.
